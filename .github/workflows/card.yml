@@ -1,4 +1,5 @@
 name: card
+
 on:
   pull_request:
   push:
@@ -12,12 +13,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+
       - uses: actions/setup-python@v7
+        id: python
         with:
           python-version: "3.13"
-      - run: pip install -r requirements.txt -r requirements-dev.txt
-      - run: ruff check .
-      - run: pytest
+
+      - name: Cache Python environment
+        id: python-cache
+        uses: actions/cache@v4
+        with:
+          path: .venv
+          key: ${{ runner.os }}-${{ runner.arch }}-python-${{ steps.python.outputs.python-version }}-${{ hashFiles('requirements*.txt') }}
+
+      - name: Install dependencies
+        if: steps.python-cache.outputs.cache-hit != 'true'
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -r requirements.txt -r requirements-dev.txt
+
+      - run: .venv/bin/ruff check .
+      - run: .venv/bin/pytest
 
   image:
     needs: test
@@ -25,13 +41,16 @@ jobs:
     permissions:
       contents: read
       packages: write
+
     steps:
       - uses: actions/checkout@v7
+
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
       - uses: docker/metadata-action@v6
         id: names
         with:
@@ -39,9 +58,14 @@ jobs:
           tags: |
             type=ref,event=pr
             type=sha,enable=${{ github.event_name == 'push' }}
+
+      - uses: docker/setup-buildx-action@v4
+
       - uses: docker/build-push-action@v7
         with:
           context: .
           push: true
           tags: ${{ steps.names.outputs.tags }}
           labels: ${{ steps.names.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
